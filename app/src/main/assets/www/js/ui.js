@@ -743,6 +743,14 @@
     });
   }
 
+  /* همگام‌سازی وضعیت شمارنده با سرویس واقعی (بعد از بازگشایی برنامه) */
+  function syncOverlayState() {
+    return call('getOverlayState', {}, { quiet: true }).then(function (res) {
+      if (res && res.ok) overlayOn = !!res.running;
+      return overlayOn;
+    }).catch(function () { return overlayOn; });
+  }
+
   /* ============================================================
    * ۱۰) Router
    * ============================================================ */
@@ -1013,6 +1021,7 @@
     fpsBind: fpsBind,
     fpsState: fpsState,
     toggleFPSOverlay: toggleFPSOverlay,
+    syncOverlayState: syncOverlayState,
     get overlayOn() { return overlayOn; },
 
     /* دسترسی‌ها */

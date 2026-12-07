@@ -9,9 +9,6 @@ import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
-import android.graphics.Bitmap;
-import android.graphics.Canvas;
-import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Process;
@@ -24,19 +21,17 @@ import com.manjaros.app.util.J;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** مدیریت برنامه‌ها: لیست، آیکون، حجم واقعی، حذف، بهینه‌سازی و تحلیل مصرف */
+/** مدیریت برنامه‌ها: لیست، حجم واقعی، حذف، بهینه‌سازی و تحلیل مصرف */
 public class AppsModule implements NativeBridge.Module {
 
     private final MainActivity activity;
     private final NativeBridge bridge;
-    private final Map<String, String> iconCache = new HashMap<>();
 
     public AppsModule(MainActivity activity, NativeBridge bridge) {
         this.activity = activity;
@@ -132,7 +127,6 @@ public class AppsModule implements NativeBridge.Module {
                 app.put("updateTime", pi.lastUpdateTime);
                 app.put("sizeBytes", sizeOf(pi));
                 app.put("cacheBytes", cacheOf(pi));
-                app.put("iconDataUrl", iconFor(pm, ai, pi.packageName));
                 arr.put(app);
             }
             o.put("total", filtered.size());
@@ -146,11 +140,20 @@ public class AppsModule implements NativeBridge.Module {
         return o;
     }
 
-    /** حجم واقعی با StorageStatsManager — نیازمند دسترسی Usage */
+    /** حجم واقعی با StorageStatsManager (نیازمند دسترسی Usage)؛ در نبود آن حجم APK */
     private long sizeOf(PackageInfo pi) {
         StorageStats stats = statsFor(pi);
-        if (stats == null) return 0;
-        return stats.getAppBytes() + stats.getDataBytes() - stats.getCacheBytes();
+        if (stats != null) {
+            try {
+                return stats.getAppBytes() + stats.getDataBytes() - stats.getCacheBytes();
+            } catch (Exception ignored) {}
+        }
+        try {
+            if (pi.applicationInfo != null && pi.applicationInfo.sourceDir != null) {
+                return new java.io.File(pi.applicationInfo.sourceDir).length();
+            }
+        } catch (Exception ignored) {}
+        return 0;
     }
 
     private long cacheOf(PackageInfo pi) {
@@ -164,30 +167,7 @@ public class AppsModule implements NativeBridge.Module {
             StorageStatsManager ssm = activity.getSystemService(StorageStatsManager.class);
             java.util.UUID uuid = android.os.storage.StorageManager.UUID_DEFAULT;
             return ssm.queryStatsForPackage(uuid, pi.packageName, Process.myUserHandle());
-        } catch (Exception e) {
-            return null;
-        }
-    }
-
-    private String iconFor(PackageManager pm, ApplicationInfo ai, String pkg) {
-        String cached = iconCache.get(pkg);
-        if (cached != null) return cached;
-        try {
-            Drawable d = ai.loadIcon(pm);
-            int size = 96;
-            Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
-            Canvas canvas = new Canvas(bmp);
-            d.setBounds(0, 0, size, size);
-            d.draw(canvas);
-            ByteArrayOutputStream bos = new ByteArrayOutputStream();
-            bmp.compress(Bitmap.CompressFormat.PNG, 70, bos);
-            bmp.recycle();
-            String data = android.util.Base64.encodeToString(bos.toByteArray(), android.util.Base64.NO_WRAP);
-            String url = "data:image/png;base64," + data;
-            if (iconCache.size() > 400) iconCache.clear();
-            iconCache.put(pkg, url);
-            return url;
-        } catch (Exception e) {
+        } catch (Throwable t) {
             return null;
         }
     }
@@ -481,6 +461,30 @@ public class AppsModule implements NativeBridge.Module {
         try {
             PackageManager pm = activity.getPackageManager();
             List<PackageInfo> pkgs = pm.getInstalledPackages(0);
+            /* زمان بازی واقعی از UsageStats (۳۰ روز اخیر) */
+            Map<String, Long> play = new HashMap<>();
+            Map<String, Long> lastUsed = new HashMap<>();
+            try {
+                if (hasUsageAccess()) {
+                    android.app.usage.UsageStatsManager usm = (android.app.usage.UsageStatsManager)
+                            activity.getSystemService(Context.USAGE_STATS_SERVICE);
+                    long now = System.currentTimeMillis();
+                    List<android.app.usage.UsageStats> stats =
+                            usm.queryUsageStats(android.app.usage.UsageStatsManager.INTERVAL_BEST,
+                                    now - 30 * 86400000L, now);
+                    if (stats != null) {
+                        for (android.app.usage.UsageStats s : stats) {
+                            String p = s.getPackageName();
+                            Long prev = play.get(p);
+                            play.put(p, (prev == null ? 0 : prev) + s.getTotalTimeInForeground());
+                            Long pl = lastUsed.get(p);
+                            lastUsed.put(p, Math.max(pl == null ? 0 : pl, s.getLastTimeUsed()));
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+            boolean usageKnown = hasUsageAccess();
+
             JSONArray games = new JSONArray();
             for (PackageInfo pi : pkgs) {
                 ApplicationInfo ai = pi.applicationInfo;
@@ -494,8 +498,9 @@ public class AppsModule implements NativeBridge.Module {
                 JSONObject g = new JSONObject();
                 g.put("pkg", pi.packageName);
                 g.put("label", String.valueOf(ai.loadLabel(pm)));
-                g.put("iconDataUrl", iconFor(pm, ai, pi.packageName));
-                g.put("playedMs", 0);
+                g.put("playedMs", usageKnown && play.containsKey(pi.packageName) ? play.get(pi.packageName) : 0L);
+                g.put("playedKnown", usageKnown);
+                g.put("lastUsedTime", lastUsed.containsKey(pi.packageName) ? lastUsed.get(pi.packageName) : 0L);
                 games.put(g);
             }
             o.put("games", games);

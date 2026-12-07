@@ -109,6 +109,22 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         startLiveEvents();
+        /* بعد از بازگشت از تنظیمات، وضعیت تازه دسترسی‌ها به UI اعلام می‌شود
+         * تا صفحه‌ها بتوانند خودکار اسکن/سرویس را از سر بگیرند */
+        ui.postDelayed(this::emitPermSnapshot, 350);
+    }
+
+    private void emitPermSnapshot() {
+        try {
+            org.json.JSONObject snap = bridge.getMisc().permissionsSnapshot();
+            org.json.JSONObject p = snap.optJSONObject("permissions");
+            if (p == null) return;
+            java.util.Iterator<String> it = p.keys();
+            while (it.hasNext()) {
+                String kind = it.next();
+                bridge.notifyEvent("permResult", J2.permEvent(kind, p.optBoolean(kind)));
+            }
+        } catch (Exception ignored) {}
     }
 
     @Override

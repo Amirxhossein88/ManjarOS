@@ -7,12 +7,12 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
-import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
+import android.os.Looper;
 import android.provider.Settings;
 import android.view.Choreographer;
 import android.view.Gravity;
@@ -24,15 +24,26 @@ import android.widget.TextView;
 /**
  * شمارنده FPS شناور — واقعاً روی همه صفحات گوشی نمایش داده می‌شود.
  * نرخ فریم رندر رابط سیستم (نرخ vsync فعال) را نشان می‌دهد و قابل جابجایی است.
+ *
+ * نکته بحرانی: هر به‌روزرسانی View فقط روی نخ اصلی انجام می‌شود؛
+ * به‌روزرسانی از نخ کارگر باعث CalledFromWrongThreadException و
+ * کرشِ حلقه‌ای (START_STICKY) می‌شد که کل برنامه را از کار می‌انداخت.
  */
 public class FpsOverlayService extends Service {
+
+    private static volatile boolean sActive = false;
+
+    /** وضعیت واقعی سرویس برای همگام‌سازی UI بعد از بازگشایی برنامه */
+    public static boolean isActive() { return sActive; }
 
     private WindowManager wm;
     private View overlayView;
     private TextView fpsText;
     private HandlerThread workerThread;
-    private Handler handler;
+    private volatile Handler handler;      /* نخ کارگر — فقط زمان‌بندی */
+    private volatile Handler mainHandler;  /* نخ اصلی — فقط touch کردن View */
     private volatile boolean running = false;
+    private volatile boolean viewAdded = false;
 
     private long lastFrameNs = 0;
     private int frameCount = 0;
@@ -45,7 +56,9 @@ public class FpsOverlayService extends Service {
             if (lastFrameNs > 0 && frameTimeNanos - windowStart > 0) frameCount++;
             if (lastFrameNs == 0) windowStart = frameTimeNanos;
             lastFrameNs = frameTimeNanos;
-            Choreographer.getInstance().postFrameCallback(this);
+            try {
+                Choreographer.getInstance().postFrameCallback(this);
+            } catch (Throwable ignored) {}
         }
     };
 
@@ -53,19 +66,34 @@ public class FpsOverlayService extends Service {
         @Override
         public void run() {
             if (!running) return;
-            long now = System.nanoTime();
-            double sec = (now - windowStart) / 1_000_000_000.0;
-            double fps = sec > 0.05 ? frameCount / sec : 0;
-            frameCount = 0;
-            windowStart = now;
-            if (fps > 240) fps = 240;
-            if (fpsText != null) {
-                int rounded = (int) Math.round(fps);
-                fpsText.setText(String.valueOf(rounded));
-                int color = rounded >= 55 ? 0xFF3ADFA0 : rounded >= 40 ? 0xFFFFB020 : 0xFFFF5252;
-                fpsText.setTextColor(color);
+            try {
+                long now = System.nanoTime();
+                double sec = (now - windowStart) / 1_000_000_000.0;
+                double fps = sec > 0.05 ? frameCount / sec : 0;
+                frameCount = 0;
+                windowStart = now;
+                if (fps > 240) fps = 240;
+                if (fps < 0) fps = 0;
+                final int rounded = (int) Math.round(fps);
+                final int color = rounded >= 55 ? 0xFF3ADFA0 : rounded >= 40 ? 0xFFFFB020 : 0xFFFF5252;
+                final Handler ui = mainHandler;
+                if (ui != null) {
+                    ui.post(() -> {
+                        TextView t = fpsText;
+                        if (t == null) return;
+                        try {
+                            t.setText(String.valueOf(rounded));
+                            t.setTextColor(color);
+                        } catch (Throwable ignored) {}
+                    });
+                }
+            } catch (Throwable ignored) {
+                /* هیچ‌خطایی از نخ کارگر نباید پروسه را بیندازد */
             }
-            handler.postDelayed(this, 500);
+            Handler h = handler;
+            if (h != null && running) {
+                try { h.postDelayed(this, 500); } catch (Throwable ignored) {}
+            }
         }
     };
 
@@ -75,12 +103,24 @@ public class FpsOverlayService extends Service {
     }
 
     @Override
+    public void onCreate() {
+        super.onCreate();
+        mainHandler = new Handler(Looper.getMainLooper());
+    }
+
+    @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (!Settings.canDrawOverlays(this)) {
             stopSelf();
             return START_NOT_STICKY;
         }
-        startAsForeground();
+        try {
+            startAsForeground();
+        } catch (Throwable t) {
+            /* اگر سیستم اجازه اجرای سرویس پیش‌زمینه را ندهد، برنامه نباید کرش کند */
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         if (!running) showOverlay();
         return START_STICKY;
     }
@@ -124,14 +164,13 @@ public class FpsOverlayService extends Service {
                     sizePx, sizePx,
                     WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                            | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-                            | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                            | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
                     PixelFormat.TRANSLUCENT);
             params.gravity = Gravity.TOP | Gravity.START;
             params.x = (int) (10 * density);
             params.y = (int) (10 * density);
 
-            /* جابجایی با کشیدن */
+            /* جابجایی با کشیدن — تغییر params فقط از نخ اصلی */
             final float[] downPos = new float[2];
             final int[] startPos = new int[2];
             overlayView.setOnTouchListener((v, ev) -> {
@@ -145,43 +184,65 @@ public class FpsOverlayService extends Service {
                     case MotionEvent.ACTION_MOVE:
                         params.x = startPos[0] + (int) (ev.getRawX() - downPos[0]);
                         params.y = startPos[1] + (int) (ev.getRawY() - downPos[1]);
-                        try { wm.updateViewLayout(overlayView, params); } catch (Exception ignored) {}
+                        try { wm.updateViewLayout(overlayView, params); } catch (Throwable ignored) {}
                         return true;
                 }
                 return false;
             });
 
             wm.addView(overlayView, params);
+            viewAdded = true;
             running = true;
+            sActive = true;
 
             workerThread = new HandlerThread("FpsOverlay");
             workerThread.start();
             handler = new Handler(workerThread.getLooper());
 
             /* شمارش فریم روی نخ اصلی */
-            Handler main = new Handler(getMainLooper());
-            main.post(() -> {
+            mainHandler.post(() -> {
                 windowStart = System.nanoTime();
                 lastFrameNs = 0;
                 frameCount = 0;
-                Choreographer.getInstance().postFrameCallback(frameCallback);
+                try {
+                    Choreographer.getInstance().postFrameCallback(frameCallback);
+                } catch (Throwable ignored) {}
             });
             handler.post(updater);
-        } catch (Exception e) {
+        } catch (Throwable e) {
+            cleanupView();
             stopSelf();
         }
+    }
+
+    private void cleanupView() {
+        viewAdded = false;
+        if (overlayView != null && wm != null) {
+            try { wm.removeView(overlayView); } catch (Throwable ignored) {}
+        }
+        overlayView = null;
+        fpsText = null;
     }
 
     @Override
     public void onDestroy() {
         running = false;
-        Choreographer.getInstance().removeFrameCallback(frameCallback);
-        if (handler != null) handler.removeCallbacks(updater);
-        if (workerThread != null) workerThread.quitSafely();
-        if (overlayView != null && wm != null) {
-            try { wm.removeView(overlayView); } catch (Exception ignored) {}
-            overlayView = null;
+        sActive = false;
+        try {
+            Choreographer.getInstance().removeFrameCallback(frameCallback);
+        } catch (Throwable ignored) {}
+        Handler h = handler;
+        if (h != null) {
+            try { h.removeCallbacksAndMessages(null); } catch (Throwable ignored) {}
         }
+        Handler mh = mainHandler;
+        if (mh != null) {
+            try { mh.removeCallbacksAndMessages(null); } catch (Throwable ignored) {}
+        }
+        if (workerThread != null) {
+            try { workerThread.quitSafely(); } catch (Throwable ignored) {}
+        }
+        cleanupView();
         super.onDestroy();
     }
 }

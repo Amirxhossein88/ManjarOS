@@ -41,20 +41,20 @@ jobs:
 
       - name: Rename APK
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk ManjarOS-v1.0.0.apk
-          ls -lh ManjarOS-v1.0.0.apk
+          cp app/build/outputs/apk/debug/app-debug.apk ManjarOS-v1.1.0.apk
+          ls -lh ManjarOS-v1.1.0.apk
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: ManjarOS-APK
-          path: ManjarOS-v1.0.0.apk
+          path: ManjarOS-v1.1.0.apk
 
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create v1.0.0 ManjarOS-v1.0.0.apk \
-            --title "ManjarOS v1.0.0" \
-            --notes "نخستین نسخه ManjarOS — بهینه‌ساز واقعی اندروید. فایل APK را دانلود و نصب کنید (نصب از منابع نامعلوم را فعال کنید)." \
-            --latest || gh release upload v1.0.0 ManjarOS-v1.0.0.apk --clobber
+          gh release create v1.1.0 ManjarOS-v1.1.0.apk \
+            --title "ManjarOS v1.1.0 — Functional Fixes" \
+            --notes "رفع کامل مشکلات عملکردی: کرش شمارنده FPS، اسکن عمیق با جریان دسترسی درست، واحدهای حجم واقعی و بهبود سرعت اسکن. نصب از منابع نامعلوم را فعال کنید." \
+            --latest || gh release upload v1.1.0 ManjarOS-v1.1.0.apk --clobber

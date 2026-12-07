@@ -23,6 +23,7 @@
     storageFree: 84.2 * GB,
     refreshRate: 120,
     gamingOn: false,
+    mockOverlayOn: false,
     fpsHistory: []
   };
 
@@ -540,8 +541,12 @@
         /* ---------- اورلی FPS ---------- */
         case 'overlayStart':
           if (!perms.overlay) return { ok: false, message: 'دسترسی «نمایش روی برنامه‌های دیگر» داده نشده است', needPermission: 'overlay' };
+          state.mockOverlayOn = true;
           return { ok: true, running: true };
-        case 'overlayStop': return { ok: true, running: false };
+        case 'overlayStop':
+          state.mockOverlayOn = false;
+          return { ok: true, running: false };
+        case 'getOverlayState': return { ok: true, running: !!state.mockOverlayOn };
 
         /* ---------- متفرقه ---------- */
         case 'vibrate': return { ok: true };

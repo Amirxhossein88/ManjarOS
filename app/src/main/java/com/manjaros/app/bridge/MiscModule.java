@@ -45,11 +45,12 @@ public class MiscModule implements NativeBridge.Module {
     @Override
     public JSONObject handle(String method, JSONObject args) throws Exception {
         switch (method) {
-            case "getPermissions": return permissions();
+            case "getPermissions": return permissionsSnapshot();
             case "openPermission": return openPermission(J.s(args, "kind", ""));
             case "requestRuntimePerm": return requestRuntimePerm(J.s(args, "kind", ""));
             case "overlayStart": return overlayStart();
             case "overlayStop": return overlayStop();
+            case "getOverlayState": return overlayState();
             case "vibrate": return vibrate(J.l(args, "ms", 15));
             case "toast": return toast(J.s(args, "msg", ""));
             case "shareText": return shareText(J.s(args, "text", ""));
@@ -61,7 +62,8 @@ public class MiscModule implements NativeBridge.Module {
 
     /* ---------------- دسترسی‌ها ---------------- */
 
-    private JSONObject permissions() {
+    /** نقشه وضعیت همه دسترسی‌ها — برای MainActivity و UI */
+    public JSONObject permissionsSnapshot() {
         JSONObject o = new JSONObject();
         try {
             JSONObject p = new JSONObject();
@@ -215,6 +217,18 @@ public class MiscModule implements NativeBridge.Module {
             activity.stopService(new Intent(activity, FpsOverlayService.class));
             o.put("ok", true);
             o.put("running", false);
+        } catch (Exception e) {
+            return J.err(e);
+        }
+        return o;
+    }
+
+    /** وضعیت واقعی شمارنده شناور (حتی بعد از بسته‌شدن برنامه) */
+    private JSONObject overlayState() {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("ok", true);
+            o.put("running", FpsOverlayService.isActive());
         } catch (Exception e) {
             return J.err(e);
         }

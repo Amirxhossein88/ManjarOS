@@ -48,6 +48,14 @@
     return { none: COLORS.ok, light: COLORS.warn, moderate: COLORS.warn, severe: COLORS.danger, critical: COLORS.danger }[key] || COLORS.ok;
   }
 
+  /* واحد نمایش حجم — تا هیچ‌وقت «۰ مگابایت» ساختگی نمایش داده نشود */
+  function bytesUnit(b) {
+    b = Number(b) || 0;
+    if (b >= 1048576) return { v: Math.round(b / 1048576), u: 'مگابایت' };
+    if (b >= 1024) return { v: Math.round(b / 1024), u: 'کیلوبایت' };
+    return { v: Math.round(b), u: 'بایت' };
+  }
+
   function thermalTips(key) {
     switch (key) {
       case 'none': return ['وضعیت حرارتی گوشی عالی است.', 'برای حفظ همین وضعیت، شارژ هم‌زمان با اجرای بازی سنگین را محدود کنید.'];
@@ -568,8 +576,8 @@
             UI.toast((res && res.message) || 'بهینه‌سازی ناموفق بود', 'danger');
             return;
           }
-          var freedMB = Math.round((res.freedBytes || 0) / 1048576);
-          Store.pushActivity('بهینه‌سازی انجام شد — ' + UI.fa(freedMB) + ' مگابایت آزاد شد', 'boost');
+          var freedU = bytesUnit(res.freedBytes || 0);
+          Store.pushActivity('بهینه‌سازی انجام شد — ' + UI.bytesFmt(res.freedBytes || 0) + ' آزاد شد', 'boost');
           var subTxt = '';
           if (res.before && res.after) {
             subTxt = 'مصرف رم: ' + UI.fa(res.before.usedPct) + '٪ به ' + UI.fa(res.after.usedPct) + '٪ رسید';
@@ -579,7 +587,7 @@
             sub: subTxt || 'عملیات با موفقیت انجام شد',
             icon: 'zap',
             rows: [
-              { label: 'حافظه آزادشده', value: freedMB, suffix: 'مگابایت' },
+              { label: 'حافظه آزادشده', value: freedU.v, suffix: freedU.u },
               { label: 'برنامه متوقف‌شده', value: res.killed || 0, suffix: 'برنامه' }
             ],
             note: 'این مقادیر مستقیماً از سیستم‌عامل خوانده شده است؛ بخشی از حافظه آزادشده ممکن است به‌مرور دوباره مصرف شود.'
@@ -1608,12 +1616,12 @@
                 UI.toast((res && res.message) || 'پاکسازی کش ناموفق بود', 'warn');
                 return;
               }
-              var freedMB = Math.round((res.freedBytes || 0) / 1048576);
-              Store.pushActivity('پاکسازی کش — ' + UI.fa(freedMB) + ' مگابایت آزاد شد', 'clean');
+              var freedU = bytesUnit(res.freedBytes || 0);
+              Store.pushActivity('پاکسازی کش — ' + UI.bytesFmt(res.freedBytes || 0) + ' آزاد شد', 'clean');
               UI.resultModal({
                 title: 'کش پاکسازی شد',
                 icon: 'db',
-                rows: [{ label: 'حجم آزادشده', value: freedMB, suffix: 'مگابایت' }],
+                rows: [{ label: 'حجم آزادشده', value: freedU.v, suffix: freedU.u }],
                 note: res.scope === 'all' ? 'کش همه برنامه‌ها پاک شد.' : 'فقط کش همین برنامه پاک شد (بدون دسترسی Shizuku).'
               });
             });
@@ -1676,6 +1684,32 @@
       var lastAutoClean = null;
       UI.call('getAutoClean', {}, { quiet: true }).then(function (ac) { lastAutoClean = ac; });
 
+      /* اگر اسکن به دلیل نبود دسترسی «همه فایل‌ها» متوقف شد، بعد از اعطای
+       * دسترسی و بازگشت به برنامه، اسکن به‌صورت خودکار ادامه پیدا می‌کند */
+      var pendingRescan = false;
+      UI.listen('permResult', function (ev) {
+        if (!sc.alive) return;
+        if (ev && ev.kind === 'manageStorage' && ev.granted && pendingRescan) {
+          pendingRescan = false;
+          startScan();
+        }
+      });
+
+      /* حالت نیاز به دسترسی */
+      function renderStoragePerm() {
+        UI.clear(wrap);
+        var card = UI.el('div', 'card');
+        card.appendChild(cardHeader('storage', 'دسترسی «همه فایل‌ها» لازم است', 'بدون این دسترسی، اسکن عمیق امکان‌پذیر نیست'));
+        card.appendChild(UI.permCard({
+          icon: 'storage',
+          title: 'دسترسی همه فایل‌ها',
+          desc: 'اسکن عمیق و پاکسازی فایل‌های زائد به این دسترسی نیاز دارد. در صفحه باز شده، اجازه «همه فایل‌ها» را برای ManjarOS فعال کنید؛ بعد از بازگشت، اسکن خودکار شروع می‌شود.',
+          granted: false,
+          onOpen: function () { UI.call('openPermission', { kind: 'manageStorage' }); }
+        }));
+        wrap.appendChild(card);
+      }
+
       /* ---------- حین اسکن ---------- */
       function renderScanning() {
         UI.clear(wrap);
@@ -1713,6 +1747,20 @@
               mode = 'idle';
               renderIdle();
               UI.toast('اسکن ناموفق بود', 'danger');
+              return;
+            }
+            if (res.ok === false) {
+              /* پاسخ واقعی هسته: دسترسی لازم است — نه صفحه خالی «۰ از ۰» */
+              if (res.needPermission === 'manageStorage') {
+                mode = 'perm';
+                pendingRescan = true;
+                renderStoragePerm();
+                UI.toast(res.message || 'برای اسکن، دسترسی «همه فایل‌ها» لازم است', 'warn');
+              } else {
+                mode = 'idle';
+                renderIdle();
+                UI.toast(res.message || 'اسکن ناموفق بود', 'danger');
+              }
               return;
             }
             mode = 'results';
@@ -1872,13 +1920,13 @@
                 UI.toast((res && res.message) || 'پاکسازی ناموفق بود', 'danger');
                 return;
               }
-              var freedMB = Math.round((res.freedBytes || 0) / 1048576);
-              Store.pushActivity('پاکسازی انجام شد — ' + UI.fa(freedMB) + ' مگابایت آزاد شد', 'clean');
+              var freedU = bytesUnit(res.freedBytes || 0);
+              Store.pushActivity('پاکسازی انجام شد — ' + UI.bytesFmt(res.freedBytes || 0) + ' آزاد شد', 'clean');
               UI.resultModal({
                 title: 'پاکسازی کامل شد',
                 icon: 'broom',
                 rows: [
-                  { label: 'حجم آزادشده', value: freedMB, suffix: 'مگابایت' },
+                  { label: 'حجم آزادشده', value: freedU.v, suffix: freedU.u },
                   { label: 'موارد حذف‌شده', value: res.deleted || 0, suffix: 'مورد' }
                 ],
                 note: (res.failed ? UI.fa(res.failed) + ' مورد حذف نشد. ' : '') + 'فایل‌های حذف‌شده به سطل بازیافت نمی‌روند.'
@@ -1938,8 +1986,7 @@
         psub.appendChild(document.createTextNode('برای تجربه کامل، حساب بسازید'));
       } else {
         psub.appendChild(UI.chip('حساب فعال', 'ok'));
-        psub.appendChild(document.createTextNode('@(s && s.username ? s.username : "")'.replace('@(...)', '')));
-        psub.lastChild.textContent = s && s.username ? s.username : '';
+        psub.appendChild(document.createTextNode(s && s.username ? '@' + s.username : ''));
       }
       pm.appendChild(psub);
       prof.appendChild(pm);
@@ -1986,7 +2033,7 @@
       });
       host.appendChild(outBtn);
 
-      var foot = UI.el('div', 'version-foot', 'ManjarOS — نسخه ۱٫۰٫۰');
+      var foot = UI.el('div', 'version-foot', 'ManjarOS — نسخه ۱٫۱٫۰');
       host.appendChild(foot);
     }
   };
@@ -2115,7 +2162,7 @@
           var c = UI.el('div', 'game-card');
           c.appendChild(UI.avatar(g.label, UI.avClass(g.pkg)));
           c.appendChild(UI.el('div', 'game-name', UI.esc(g.label)));
-          c.appendChild(UI.el('div', 'game-hrs', 'مجموع بازی: ' + UI.durFmt(g.playedMs || 0)));
+          c.appendChild(UI.el('div', 'game-hrs', g.playedKnown ? ('مجموع بازی ۳۰ روز اخیر: ' + UI.durFmt(g.playedMs || 0)) : 'برای آمار بازی، دسترسی «استفاده برنامه‌ها» را فعال کنید'));
           var btns = UI.el('div', 'game-btns');
           var run = UI.el('button', 'btn btn-ghost', '<span>اجرا</span>');
           run.type = 'button';
@@ -2561,8 +2608,7 @@
       var abCard = UI.el('div', 'card');
       var verRow = UI.el('div', 'kv');
       verRow.appendChild(UI.el('span', 'kv-k', 'نسخه برنامه'));
-      var verVal = UI.el('span', 'kv-v fa', UI.fa('1.0.0').replace('٫', '.'));
-      verVal.textContent = '۱٫۰٫۰';
+      var verVal = UI.el('span', 'kv-v fa', '۱٫۱٫۰');
       verRow.appendChild(verVal);
       abCard.appendChild(verRow);
       abCard.appendChild(kvRow('سازنده', 'Amirxhossein88'));
@@ -2595,7 +2641,7 @@
       box.appendChild(UI.el('div', 'splash-name', 'ManjarOS'));
       box.appendChild(UI.el('div', 'boost-sub', 'بهینه‌ساز واقعی گوشی — نظارت، پاکسازی و کنترل کامل منابع'));
       var verLine = UI.el('div', 'mt8');
-      verLine.appendChild(UI.chip('نسخه ۱٫۰٫۰', 'grad'));
+      verLine.appendChild(UI.chip('نسخه ۱٫۱٫۰', 'grad'));
       box.appendChild(verLine);
       host.appendChild(box);
 

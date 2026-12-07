@@ -15,6 +15,7 @@ import java.io.File;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 
@@ -26,6 +27,7 @@ public class FilesModule implements NativeBridge.Module {
     private final MainActivity activity;
     private final NativeBridge bridge;
     private final List<JSONObject> junkItems = new ArrayList<>();
+    private final java.util.Set<String> junkSeen = new HashSet<>();
 
     public FilesModule(MainActivity activity, NativeBridge bridge) {
         this.activity = activity;
@@ -54,18 +56,24 @@ public class FilesModule implements NativeBridge.Module {
 
     /* ---------------- اسکن عمیق ---------------- */
 
+    /** قانون یکسان حذف درخت /Android برای هر سه گذر — تا درصد پیشرفت واقعی بماند */
+    private boolean skipPath(String path) {
+        return path.contains("/Android/") || path.endsWith("/Android");
+    }
+
     private JSONObject scanJunk(JSONObject args) {
         JSONObject o = new JSONObject();
         try {
             if (!hasAllFilesAccess()) {
                 o.put("ok", false);
-                o.put("message", "دسترسی همه فایل‌ها داده نشده است");
+                o.put("message", "برای اسکن عمیق، دسترسی «همه فایل‌ها» لازم است");
                 o.put("needPermission", "manageStorage");
                 return o;
             }
             long minLarge = J.l(args, "minLargeBytes", 50L * 1024 * 1024);
             File root = Environment.getExternalStorageDirectory();
             junkItems.clear();
+            junkSeen.clear();
 
             String[] phases = {
                     "بررسی کش برنامه‌ها", "جستجوی فایل‌های نصب قدیمی",
@@ -75,7 +83,9 @@ public class FilesModule implements NativeBridge.Module {
 
             /* گذر ۱: شمارش برای درصد واقعی پیشرفت */
             final int[] totalFiles = {0};
-            walk(root, 0, f -> totalFiles[0]++);
+            walk(root, 0, f -> {
+                if (!skipPath(f.getAbsolutePath())) totalFiles[0]++;
+            });
             int counted = Math.max(1, totalFiles[0]);
 
             /* گذر ۲: پردازش واقعی */
@@ -87,15 +97,15 @@ public class FilesModule implements NativeBridge.Module {
             int selfPkgLen = activity.getPackageName().length();
 
             walk(root, 0, f -> {
+                String path0 = f.getAbsolutePath();
+                if (skipPath(path0)) return;
                 scanned[0]++;
                 if (scanned[0] % 120 == 0 || scanned[0] == counted) {
                     int pct = Math.min(99, (int) (scanned[0] * 100.0 / counted));
                     emitPhase(phases[phaseIdx[0]], pct, foundBytes[0]);
                 }
                 String name = f.getName().toLowerCase();
-                String path = f.getAbsolutePath();
-                /* Android/ همیشه نادیده (دسترسی هم ندارد) */
-                if (path.contains("/Android/data") || path.contains("/Android/obb")) return;
+                String path = path0;
                 if (f.isDirectory()) {
                     if (path.endsWith("/.thumbnails") || path.endsWith("/.cache")) {
                         addItems("temp", f, path);
@@ -134,7 +144,7 @@ public class FilesModule implements NativeBridge.Module {
             walk(root, 0, f -> {
                 if (f.isDirectory()) {
                     String path = f.getAbsolutePath();
-                    if (path.contains("/Android/data") || path.contains("/Android/obb")) return;
+                    if (skipPath(path)) return;
                     File[] children = f.listFiles();
                     if (children != null && children.length == 0 && !path.contains(".thumbnails")) {
                         emptyDirs.add(f);
@@ -225,14 +235,32 @@ public class FilesModule implements NativeBridge.Module {
 
     private void addItems(String catKey, File f, String path) {
         try {
-            JSONObject it = new JSONObject();
-            it.put("path", path);
-            it.put("sizeBytes", f.isDirectory() ? 0 : f.length());
-            it.put("catKey", catKey);
             synchronized (junkItems) {
-                if (junkItems.size() < 1500) junkItems.add(it);
+                if (junkSeen.contains(path)) return;
+                if (junkItems.size() >= 1500) return;
+                JSONObject it = new JSONObject();
+                it.put("path", path);
+                it.put("sizeBytes", f.isDirectory() ? dirSize(f) : f.length());
+                it.put("catKey", catKey);
+                junkSeen.add(path);
+                junkItems.add(it);
             }
         } catch (Exception ignored) {}
+    }
+
+    /** حجم واقعی یک پوشه — برای نمایش درست «آزاد می‌شود» */
+    private static long dirSize(File dir) {
+        long size = 0;
+        try {
+            File[] children = dir.listFiles();
+            if (children != null) {
+                for (File c : children) {
+                    if (c.isDirectory()) size += dirSize(c);
+                    else size += c.length();
+                }
+            }
+        } catch (Exception ignored) {}
+        return size;
     }
 
     interface FileVisitor {
@@ -287,7 +315,7 @@ public class FilesModule implements NativeBridge.Module {
                     /* محافظت: هرگز خارج از حافظه عمومی حذف نمی‌کنیم */
                     if (!p.startsWith("/storage/emulated/0")) { failed++; continue; }
                     File f = new File(p);
-                    long size = f.isDirectory() ? 0 : f.length();
+                    long size = f.isDirectory() ? dirSize(f) : f.length();
                     boolean ok = f.isDirectory() ? f.delete() : f.delete();
                     if (ok) {
                         deleted++;
@@ -295,7 +323,7 @@ public class FilesModule implements NativeBridge.Module {
                     } else {
                         /* حذف بازگشتی برای پوشه‌های خالی‌شده */
                         ok = deleteRecursive(f);
-                        if (ok) { deleted++; } else failed++;
+                        if (ok) { deleted++; freed += size; } else failed++;
                     }
                 }
             }
@@ -361,6 +389,9 @@ public class FilesModule implements NativeBridge.Module {
             boolean enabled = J.b(args, "enabled", false);
             int minutes = Math.max(15, J.i(args, "intervalMin", 15));
             CacheWorker.schedule(activity, enabled, minutes);
+            /* کش همه برنامه‌ها فقط با دسترسی ممتاز ممکن است */
+            activity.getSharedPreferences("manjar", Context.MODE_PRIVATE)
+                    .edit().putBoolean("autoclean_all", enabled && bridge.getShell().isReady()).apply();
             o.put("ok", true);
             o.put("enabled", enabled);
             o.put("intervalMin", minutes);

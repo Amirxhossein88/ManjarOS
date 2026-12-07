@@ -164,6 +164,7 @@ public class NativeBridge {
             case "requestRuntimePerm":
             case "overlayStart":
             case "overlayStop":
+            case "getOverlayState":
             case "vibrate":
             case "toast":
             case "shareText":

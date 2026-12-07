@@ -51,6 +51,9 @@
   /* ۵) شروع */
   UI.navigate('splash');
 
+  /* ۵.۵) همگام‌سازی وضعیت شمارنده شناور با سرویس واقعی اندروید */
+  try { UI.syncOverlayState(); } catch (e) {}
+
   /* ۶) دکمه بازگشت اندروید از طریق Java صدا زده می‌شود */
   window.ManjarOS = {
     onBack: function () {
