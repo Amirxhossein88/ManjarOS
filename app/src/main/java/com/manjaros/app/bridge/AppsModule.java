@@ -196,13 +196,13 @@ public class AppsModule implements NativeBridge.Module {
 
     private JSONObject appUsage(int days) {
         JSONObject o = new JSONObject();
-        if (!hasUsageAccess()) {
-            o.put("ok", false);
-            o.put("message", "دسترسی «استفاده برنامه‌ها» داده نشده است");
-            o.put("needPermission", "usageAccess");
-            return o;
-        }
         try {
+            if (!hasUsageAccess()) {
+                o.put("ok", false);
+                o.put("message", "دسترسی «استفاده برنامه‌ها» داده نشده است");
+                o.put("needPermission", "usageAccess");
+                return o;
+            }
             android.app.usage.UsageStatsManager usm =
                     (android.app.usage.UsageStatsManager) activity.getSystemService(Context.USAGE_STATS_SERVICE);
             long now = System.currentTimeMillis();
