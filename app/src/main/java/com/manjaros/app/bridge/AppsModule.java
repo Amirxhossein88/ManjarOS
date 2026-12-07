@@ -2,6 +2,8 @@ package com.manjaros.app.bridge;
 
 import android.app.ActivityManager;
 import android.app.AppOpsManager;
+import android.app.usage.StorageStats;
+import android.app.usage.StorageStatsManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
@@ -13,9 +15,6 @@ import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Process;
-import android.os.storage.StorageManager;
-import android.os.storage.StorageStats;
-import android.os.storage.StorageStatsManager;
 import android.provider.Settings;
 
 import com.manjaros.app.MainActivity;
@@ -163,9 +162,8 @@ public class AppsModule implements NativeBridge.Module {
         if (!hasUsageAccess() || Build.VERSION.SDK_INT < 26) return null;
         try {
             StorageStatsManager ssm = activity.getSystemService(StorageStatsManager.class);
-            StorageManager sm = activity.getSystemService(StorageManager.class);
-            String uuidStr = android.os.storage.StorageManager.UUID_DEFAULT;
-            return ssm.queryStatsForPackage(uuidStr, pi.packageName, Process.myUserHandle());
+            java.util.UUID uuid = android.os.storage.StorageManager.UUID_DEFAULT;
+            return ssm.queryStatsForPackage(uuid, pi.packageName, Process.myUserHandle());
         } catch (Exception e) {
             return null;
         }

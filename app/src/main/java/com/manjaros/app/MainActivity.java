@@ -197,7 +197,7 @@ public class MainActivity extends Activity {
         if (kind.equals("storage")) {
             if (Build.VERSION.SDK_INT >= 30) {
                 /* مسیر دسترسی همه فایل‌ها از طریق Settings — openPermission manageStorage */
-                bridge.getMisc().openPermissionPanel("manageStorage");
+                bridge.getMisc().openPermission("manageStorage");
                 bridge.notifyEvent("permResult", J2.permEvent("manageStorage", isStorageGranted()));
                 return;
             }

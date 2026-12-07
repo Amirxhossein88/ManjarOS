@@ -104,8 +104,6 @@ public class FpsOverlayService extends Service {
         Notification n = b.build();
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(11, n, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
-        } else if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(11, n, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
         } else {
             startForeground(11, n);
         }

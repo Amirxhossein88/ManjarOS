@@ -2,6 +2,7 @@ package com.manjaros.app.bridge;
 
 import android.app.ActivityManager;
 import android.content.Context;
+import android.content.pm.ConfigurationInfo;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.os.BatteryManager;
@@ -29,7 +30,7 @@ public class InfoModule implements NativeBridge.Module {
     private final MainActivity activity;
     private final NativeBridge bridge;
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private PowerManager.ThermalStatusListener thermalListener;
+    private PowerManager.OnThermalStatusChangedListener thermalListener;
     private boolean thermalWatching = false;
 
     public InfoModule(MainActivity activity, NativeBridge bridge) {
@@ -90,7 +91,7 @@ public class InfoModule implements NativeBridge.Module {
             o.put("screen", screen);
 
             ActivityManager am = (ActivityManager) activity.getSystemService(Context.ACTIVITY_SERVICE);
-            ActivityManager.DeviceConfigurationInfo cfg = am.getDeviceConfigurationInfo();
+            ConfigurationInfo cfg = am.getDeviceConfigurationInfo();
             JSONObject gpu = new JSONObject();
             gpu.put("renderer", cfg.getGlRenderer() == null ? "—" : cfg.getGlRenderer());
             gpu.put("vendor", cfg.getGlEsVersion() == null ? "—" : "GLES " + cfg.getGlEsVersion());
@@ -305,7 +306,14 @@ public class InfoModule implements NativeBridge.Module {
             try { chargeUah = bm.getLongProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER); } catch (Exception ignored) {}
             int cycle = 0;
             if (Build.VERSION.SDK_INT >= 34) {
-                try { cycle = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CYCLE_COUNT); } catch (Exception ignored) {}
+                try {
+                    java.lang.reflect.Field f = BatteryManager.class.getField("BATTERY_PROPERTY_CYCLE_COUNT");
+                    int key = (int) f.get(null);
+                    cycle = bm.getIntProperty(key);
+                    if (cycle == Integer.MIN_VALUE) cycle = 0;
+                } catch (Throwable ignored) {
+                    cycle = 0;
+                }
             }
 
             boolean charging = plugged != 0 && status != BatteryManager.BATTERY_STATUS_DISCHARGING;
@@ -419,10 +427,13 @@ public class InfoModule implements NativeBridge.Module {
         if (thermalWatching || Build.VERSION.SDK_INT < 29) return;
         try {
             PowerManager pm = (PowerManager) activity.getSystemService(Context.POWER_SERVICE);
-            thermalListener = status -> {
-                try {
-                    bridge.notifyEvent("thermal", thermal());
-                } catch (Exception ignored) {}
+            thermalListener = new PowerManager.OnThermalStatusChangedListener() {
+                @Override
+                public void onThermalStatusChanged(int status) {
+                    try {
+                        bridge.notifyEvent("thermal", thermal());
+                    } catch (Exception ignored) {}
+                }
             };
             pm.addThermalStatusListener(thermalListener);
             thermalWatching = true;

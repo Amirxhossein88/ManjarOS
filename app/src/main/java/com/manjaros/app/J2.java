@@ -3,10 +3,10 @@ package com.manjaros.app;
 import org.json.JSONObject;
 
 /** سازنده رویدادهای کوتاه JSON */
-final class J2 {
+public final class J2 {
     private J2() {}
 
-    static JSONObject permEvent(String kind, boolean granted) {
+    public static JSONObject permEvent(String kind, boolean granted) {
         JSONObject o = new JSONObject();
         try {
             o.put("kind", kind);

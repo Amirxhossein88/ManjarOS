@@ -175,11 +175,6 @@ public class NativeBridge {
         }
     }
 
-    /* اجرای دستور با بهترین مسیر در دسترس: Shizuku → روت → sh کاربر */
-    public JSONObject execBest(String command) {
-        return shellModule.execBest(command);
-    }
-
     public void destroy() {
         exec.shutdownNow();
         webView = null;

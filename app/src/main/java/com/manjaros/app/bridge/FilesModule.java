@@ -4,6 +4,7 @@ import android.content.Context;
 import android.os.Environment;
 
 import com.manjaros.app.MainActivity;
+import com.manjaros.app.util.Exec;
 import com.manjaros.app.util.J;
 import com.manjaros.app.worker.CacheWorker;
 
@@ -81,7 +82,7 @@ public class FilesModule implements NativeBridge.Module {
             final int[] scanned = {0};
             final int[] phaseIdx = {0};
             final long[] foundBytes = {0};
-            Map<String, List<File>> bySize = new HashMap<>();
+            Map<Long, List<File>> bySize = new HashMap<>();
             List<File> emptyDirs = new ArrayList<>();
             int selfPkgLen = activity.getPackageName().length();
 
