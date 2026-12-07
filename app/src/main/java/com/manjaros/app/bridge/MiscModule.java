@@ -107,7 +107,7 @@ public class MiscModule implements NativeBridge.Module {
         }
     }
 
-    private JSONObject openPermission(String kind) {
+    public JSONObject openPermission(String kind) {
         JSONObject o = new JSONObject();
         try {
             Intent i;

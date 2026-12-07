@@ -93,8 +93,10 @@ public class InfoModule implements NativeBridge.Module {
             ActivityManager am = (ActivityManager) activity.getSystemService(Context.ACTIVITY_SERVICE);
             ConfigurationInfo cfg = am.getDeviceConfigurationInfo();
             JSONObject gpu = new JSONObject();
-            gpu.put("renderer", cfg.getGlRenderer() == null ? "—" : cfg.getGlRenderer());
-            gpu.put("vendor", cfg.getGlEsVersion() == null ? "—" : "GLES " + cfg.getGlEsVersion());
+            String[] gl = queryGpuViaEgl();
+            gpu.put("renderer", gl != null ? gl[0] : "—");
+            gpu.put("vendor", gl != null ? gl[1]
+                    : (cfg.getGlEsVersion() == null ? "—" : "GLES " + cfg.getGlEsVersion()));
             o.put("gpu", gpu);
 
             o.put("locale", java.util.Locale.getDefault().toString());
@@ -104,6 +106,44 @@ public class InfoModule implements NativeBridge.Module {
             return J.err(e);
         }
         return o;
+    }
+
+    /** خواندن نام GPU واقعی با ساخت کانتکست موقت EGL — بدون eglTerminate تا کانتکست WebView آسیب نبیند */
+    private String[] queryGpuViaEgl() {
+        try {
+            android.opengl.EGLDisplay dpy =
+                    android.opengl.EGL14.eglGetDisplay(android.opengl.EGL14.EGL_DEFAULT_DISPLAY);
+            int[] ver = new int[2];
+            if (dpy == null || dpy.equals(android.opengl.EGL14.EGL_NO_DISPLAY)
+                    || !android.opengl.EGL14.eglInitialize(dpy, ver, 0, ver, 1)) return null;
+            int[] cfgAttr = {android.opengl.EGL14.EGL_RENDERABLE_TYPE, 4, android.opengl.EGL14.EGL_NONE};
+            int[] cfg = new int[1];
+            int[] num = new int[1];
+            if (!android.opengl.EGL14.eglChooseConfig(dpy, cfgAttr, 0, cfg, 0, 1, num, 0) || num[0] < 1)
+                return null;
+            int[] ctxAttr = {android.opengl.EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, android.opengl.EGL14.EGL_NONE};
+            android.opengl.EGLContext ctx = android.opengl.EGL14.eglCreateContext(
+                    dpy, cfg[0], android.opengl.EGL14.EGL_NO_CONTEXT, ctxAttr, 0);
+            if (ctx == null || ctx.equals(android.opengl.EGL14.EGL_NO_CONTEXT)) return null;
+            int[] surfAttr = {android.opengl.EGL14.EGL_WIDTH, 1,
+                    android.opengl.EGL14.EGL_HEIGHT, 1, android.opengl.EGL14.EGL_NONE};
+            android.opengl.EGLSurface surf =
+                    android.opengl.EGL14.eglCreatePbufferSurface(dpy, cfg[0], surfAttr, 0);
+            if (surf == null || surf.equals(android.opengl.EGL14.EGL_NO_SURFACE)) return null;
+            android.opengl.EGL14.eglMakeCurrent(dpy, surf, surf, ctx);
+            String renderer = android.opengl.GLES20.glGetString(android.opengl.GLES20.GL_RENDERER);
+            String vendor = android.opengl.GLES20.glGetString(android.opengl.GLES20.GL_VENDOR);
+            android.opengl.EGL14.eglMakeCurrent(dpy,
+                    android.opengl.EGL14.EGL_NO_SURFACE,
+                    android.opengl.EGL14.EGL_NO_SURFACE,
+                    android.opengl.EGL14.EGL_NO_CONTEXT);
+            android.opengl.EGL14.eglDestroySurface(dpy, surf);
+            android.opengl.EGL14.eglDestroyContext(dpy, ctx);
+            if (renderer == null) return null;
+            return new String[]{renderer, vendor == null ? "—" : vendor};
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     /* ---------------- حافظه رم ---------------- */
