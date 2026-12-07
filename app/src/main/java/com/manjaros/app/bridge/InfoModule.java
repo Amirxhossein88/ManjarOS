@@ -117,7 +117,7 @@ public class InfoModule implements NativeBridge.Module {
             if (dpy == null || dpy.equals(android.opengl.EGL14.EGL_NO_DISPLAY)
                     || !android.opengl.EGL14.eglInitialize(dpy, ver, 0, ver, 1)) return null;
             int[] cfgAttr = {android.opengl.EGL14.EGL_RENDERABLE_TYPE, 4, android.opengl.EGL14.EGL_NONE};
-            int[] cfg = new int[1];
+            android.opengl.EGLConfig[] cfg = new android.opengl.EGLConfig[1];
             int[] num = new int[1];
             if (!android.opengl.EGL14.eglChooseConfig(dpy, cfgAttr, 0, cfg, 0, 1, num, 0) || num[0] < 1)
                 return null;
